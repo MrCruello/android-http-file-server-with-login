@@ -7,6 +7,17 @@ the background and can start when the device starts. Android 8 or newer.
 > **HTTP is not encrypted.** Others on the same network could read passwords and files. Use it on networks you trust,
 > and do not open the port to the internet.
 
+## Screenshots
+
+![The web page on a computer, showing folders and files with sizes and dates](docs/screenshots/web-desktop.png)
+
+<p>
+  <img src="docs/screenshots/app.png" width="49%" alt="The Android app: server running with its address, two users, and the port and start at boot options">
+  <img src="docs/screenshots/web-phone.png" width="49%" alt="The web page on a phone in dark mode, with two folders selected">
+</p>
+
+*Left: the Android app. Right: the web page on a phone, in dark mode.*
+
 ## Set up
 
 1. On the device, download the APK from the
