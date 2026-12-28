@@ -1,5 +1,7 @@
 # File Server for Android
 
+[![Build APK](https://github.com/MrCruello/android-http-file-server-with-login/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/MrCruello/android-http-file-server-with-login/actions/workflows/build.yml)
+
 Manage the files on an Android phone, tablet or TV box from any device on the same network, in a browser or as a
 network drive (WebDAV). Each user logs in with a name and password and sees only their own folder. The server runs in
 the background and can start when the device starts. Android 8 or newer.
