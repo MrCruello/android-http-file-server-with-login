@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">File Server</string>
+    <color name="icon_background">#0B6B46</color>
+    <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

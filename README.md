@@ -1,1 +1,78 @@
-# android-http-file-server-with-login
+# File Server for Android
+
+Manage the files on an Android phone, tablet or TV box from any device on the same network, in a browser or as a
+network drive (WebDAV). Each user logs in with a name and password and sees only their own folder. The server runs in
+the background and can start when the device starts. Android 8 or newer.
+
+> **HTTP is not encrypted.** Others on the same network could read passwords and files. Use it on networks you trust,
+> and do not open the port to the internet.
+
+## Set up
+
+1. Copy the APK to the device and open it. Android asks to allow installing from this source.
+2. Open **File Server** and tap **Allow** for each item under *Needs your permission*.
+3. Tap **Add user**, enter a name and password, and choose the folder that user may see.
+4. Tap **Start**. Open the address shown, for example `http://192.168.1.20:8080`, on another device.
+
+*Options* has the port (1024 to 65535) and the *Start when the device starts* switch.
+
+### If the server stops, or does not start with the device
+
+- After a restart, unlock the device once. Android keeps files encrypted until then.
+- Do not use *Force stop* on the app: Android then blocks it from starting until you open it again.
+- Some brands stop background apps on their own. Look for these settings (names vary by version):
+  - Xiaomi, Redmi, Poco: app info, turn on *Autostart*, and set *Battery saver* to *No restrictions*
+  - Samsung: *Battery*, *Background usage limits*, add the app to *Never sleeping apps*
+  - Huawei, Honor: *App launch*, set the app to *Manage manually* and allow everything
+  - Oppo, Realme, OnePlus, Vivo: allow *Auto launch* and *Background activity*
+
+  <https://dontkillmyapp.com> has steps for each brand.
+
+## Use as a network drive (WebDAV)
+
+The address is the one shown in the app plus `/dav/`.
+
+- **macOS:** Finder, *Go*, *Connect to Server*, `http://192.168.1.20:8080/dav/`
+- **Linux:** in the file manager, `dav://192.168.1.20:8080/dav/`
+- **Android and iOS:** any file manager with WebDAV support
+- **rclone:** `rclone config create phone webdav url=http://192.168.1.20:8080/dav vendor=owncloud user=NAME pass=PASSWORD --obscure`
+- **Windows:** by default Windows refuses passwords over HTTP. Run this once in a Command Prompt as administrator:
+
+  ```bat
+  reg add HKLM\SYSTEM\CurrentControlSet\Services\WebClient\Parameters /v BasicAuthLevel /t REG_DWORD /d 2 /f
+  net stop WebClient
+  net start WebClient
+  ```
+
+  Then *This PC*, *Map network drive*, `http://192.168.1.20:8080/dav/`. Windows limits files on such drives to 50 MB
+  unless you raise `FileSizeLimitInBytes` in the same registry key. The web page has no such limit.
+
+## Limits
+
+- Android 11 and newer block `Android/data` and `Android/obb` for all apps.
+- On Android 8 to 10, SD cards can be read but not changed.
+- Android refuses file names that contain `: ? * " < > |`.
+- WebDAV: custom properties and shared locks are not supported. Locks are forgotten when the server restarts.
+
+## Build
+
+Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`), or Android Studio.
+
+```bash
+./gradlew :app:assembleRelease     # app/build/outputs/apk/release/app-release.apk
+./gradlew test                     # server tests on a real port, app tests on simulated Android 8, 10 and 16
+./gradlew :server:devServer -Pport=8080 -Phome=/some/folder    # the server on a computer: alice / secret
+```
+
+**Signing key:** Android installs an update only if it is signed with the same key as the installed app. The key is
+private, so it is not in this repository. To build updates, put your own `signing/` folder (`release.jks` and
+`signing.properties`) in the project folder; git ignores it. Without it, the build uses your computer's debug key.
+
+## How it is put together
+
+- `server/`: the whole HTTP server as plain Kotlin, without Android code
+  - `UserRoot.kt`: the only way from a request path to a file; keeps users inside their folder
+  - `Auth.kt`: passwords (salted PBKDF2), sessions, and slowing down password guessing
+  - `FileServer.kt`, `FileApi.kt`, `WebDav.kt`: routing, the web page's API, WebDAV
+  - `src/main/resources/web/`: the web page
+- `app/`: the Android app: foreground service, boot receiver, settings and screen

@@ -1,0 +1,8 @@
+.gradle/
+.idea/
+.kotlin/
+build/
+local.properties
+*.iml
+# Signing key: keep it safe and private, do not commit it.
+signing/
