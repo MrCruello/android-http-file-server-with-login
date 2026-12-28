@@ -24,7 +24,7 @@ the background and can start when the device starts. Android 8 or newer.
 
 1. On the device, download the APK from the
    [releases page](https://github.com/MrCruello/android-http-file-server-with-login/releases) and open it. Android asks
-   to allow installing from this source.
+   to allow installing from this source. The [changelog](CHANGELOG.md) lists what is new in each version.
 2. Open **File Server** and tap **Allow** for each item under *Needs your permission*.
 3. Tap **Add user**, enter a name and password, and choose the folder that user may see.
 4. Tap **Start**. Open the address shown, for example `http://192.168.1.20:8080`, on another device.
