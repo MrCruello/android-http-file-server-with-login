@@ -1,0 +1,67 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - name: Test
+        run: ./gradlew test
+
+      # Without the two secrets the APK gets a throwaway key: fine for trying out, but Android
+      # will not install it over a copy signed with the real key. Pull requests never get the key.
+      - name: Set up the signing key
+        id: signing
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          KEY: ${{ secrets.SIGNING_KEY_BASE64 }}
+          PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          if [ -n "$KEY" ] && [ -n "$PASSWORD" ]; then
+            mkdir -p signing
+            printf '%s' "$KEY" | base64 --decode > signing/release.jks
+            printf 'password=%s\n' "$PASSWORD" > signing/signing.properties
+            echo "name=FileServer-APK" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No signing secrets set, so the APK is signed with a throwaway key."
+          fi
+
+      - name: Build the APK
+        run: ./gradlew :app:lintRelease :app:assembleRelease
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.signing.outputs.name || 'FileServer-APK-test-key' }}
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: reports
+          path: '*/build/reports/'
+
+      - name: Remove the signing key
+        if: always()
+        run: rm -rf signing

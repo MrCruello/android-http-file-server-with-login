@@ -81,6 +81,15 @@ Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`), or Android Studio.
 private, so it is not in this repository. To build updates, put your own `signing/` folder (`release.jks` and
 `signing.properties`) in the project folder; git ignores it. Without it, the build uses your computer's debug key.
 
+### On GitHub
+
+Every push and pull request to `main` is tested and built by [a workflow](.github/workflows/build.yml). Download the
+APK from the run's page under *Actions*. It is signed with a throwaway key, so it does not install over a released
+version. To sign it with your own key, add two repository secrets under *Settings*, *Secrets and variables*, *Actions*:
+
+- `SIGNING_KEY_BASE64`: the output of `base64 -w0 signing/release.jks` (on macOS, `base64 -i signing/release.jks`)
+- `SIGNING_PASSWORD`: the part after `password=` in `signing/signing.properties`
+
 ## How it is put together
 
 - `server/`: the whole HTTP server as plain Kotlin, without Android code
