@@ -71,7 +71,8 @@ The address is the one shown in the app plus `/dav/`.
 
 ## Build
 
-Needs JDK 17 or newer and the Android SDK (`ANDROID_HOME`), or Android Studio.
+Needs JDK 21 and the Android SDK (`ANDROID_HOME`), or Android Studio. To help with the project, see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ```bash
 ./gradlew :app:assembleRelease     # app/build/outputs/apk/release/app-release.apk
