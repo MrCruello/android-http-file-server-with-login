@@ -2,6 +2,7 @@ package fileserver.app
 
 import android.content.Context
 import androidx.core.content.edit
+import fileserver.ClientLimit
 import fileserver.User
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -13,6 +14,7 @@ data class Settings(
     val port: Int = 8080,
     val startAtBoot: Boolean = true,
     val users: List<User> = emptyList(),
+    val limit: ClientLimit = ClientLimit.None,
 )
 
 /** The saved settings, in storage only this app can read. */
@@ -28,6 +30,7 @@ class SettingsStore private constructor(context: Context) {
             putInt("port", new.port)
             putBoolean("startAtBoot", new.startAtBoot)
             putString("users", JSONArray(new.users.map(::toJson)).toString())
+            putString("limit", toText(new.limit))
         }
         current.value = new
     }
@@ -39,7 +42,20 @@ class SettingsStore private constructor(context: Context) {
             port = prefs.getInt("port", defaults.port),
             startAtBoot = prefs.getBoolean("startAtBoot", defaults.startAtBoot),
             users = (0 until users.length()).map { fromJson(users.getJSONObject(it)) },
+            limit = toLimit(prefs.getString("limit", null)),
         )
+    }
+
+    private fun toText(limit: ClientLimit) = when (limit) {
+        ClientLimit.None -> "none"
+        ClientLimit.ThisDevice -> "device"
+        is ClientLimit.Proxy -> "proxy ${limit.address}"
+    }
+
+    private fun toLimit(text: String?): ClientLimit = when {
+        text == null || text == "none" -> ClientLimit.None // version 1.0 had no limit
+        text.startsWith("proxy ") -> ClientLimit.Proxy(text.removePrefix("proxy "))
+        else -> ClientLimit.ThisDevice
     }
 
     private fun toJson(u: User) = JSONObject().put("name", u.name).put("hash", u.passwordHash).put("root", u.root)

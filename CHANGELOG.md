@@ -7,6 +7,13 @@ What changed in each version of the app, newest first. The layout follows
 
 Nothing yet.
 
+## [1.1] - 2026-12-29
+
+### Added
+
+- *Who can connect*: limit the server to this device (127.0.0.1) or to a reverse proxy, which can add HTTPS. Behind a
+  proxy, only the client that guesses passwords is blocked, and the login cookie is sent over HTTPS only.
+
 ## [1.0] - 2026-12-28
 
 First version, published as a pre-release: tested on an emulated Android 15 device, not yet on a physical phone.
@@ -27,5 +34,6 @@ First version, published as a pre-release: tested on an emulated Android 15 devi
 - WebDAV does not support custom properties or shared locks
 - Mounting as a network drive on Windows and macOS has not been tested
 
-[Unreleased]: https://github.com/MrCruello/android-http-file-server-with-login/compare/v1.0...main
+[Unreleased]: https://github.com/MrCruello/android-http-file-server-with-login/compare/v1.1...main
+[1.1]: https://github.com/MrCruello/android-http-file-server-with-login/compare/v1.0...v1.1
 [1.0]: https://github.com/MrCruello/android-http-file-server-with-login/releases/tag/v1.0

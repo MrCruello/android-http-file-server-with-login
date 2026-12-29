@@ -39,11 +39,33 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.RandomAccessFile
+import java.net.InetAddress
+import java.net.UnknownHostException
 import java.time.Instant
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.util.Base64
 import java.util.Locale
+
+/** Which connections the server answers. */
+sealed interface ClientLimit {
+    data object None : ClientLimit
+
+    /** Listens on 127.0.0.1 only. */
+    data object ThisDevice : ClientLimit
+
+    /** Only the reverse proxy at this IPv4 [address], which is trusted to say who the real client is. */
+    data class Proxy(val address: String) : ClientLimit
+
+    val loopbackOnly: Boolean get() = this == ThisDevice || this == Proxy(LOOPBACK)
+
+    companion object {
+        const val LOOPBACK = "127.0.0.1"
+        private val IPV4 = Regex("""(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}""")
+
+        fun isAddress(s: String) = IPV4.matches(s) && s.split('.').all { it.toInt() <= 255 } && s != "0.0.0.0"
+    }
+}
 
 /**
  * The HTTP server: web page at "/", its JSON API under "/api/", WebDAV under "/dav/".
@@ -54,10 +76,11 @@ class FileServer(
     private val port: Int,
     users: List<User>,
     idleTimeoutSeconds: Int = 45,
+    private val limit: ClientLimit = ClientLimit.None,
     private val onFileCreated: (File) -> Unit = {},
 ) {
     private val auth = Auth(users)
-    private val api = FileApi(auth, onFileCreated)
+    private val api = FileApi(auth, limit, onFileCreated)
     private val dav = WebDav(onFileCreated)
 
     private val engine: EmbeddedServer<CIOApplicationEngine, CIOApplicationEngine.Configuration> = embeddedServer(
@@ -68,7 +91,7 @@ class FileServer(
         },
     ) {
         connector {
-            host = "0.0.0.0"
+            host = if (limit.loopbackOnly) ClientLimit.LOOPBACK else "0.0.0.0"
             port = this@FileServer.port
         }
         reuseAddress = true
@@ -95,6 +118,9 @@ class FileServer(
         call.response.header("X-Content-Type-Options", "nosniff")
         call.response.header("Referrer-Policy", "no-referrer")
         try {
+            if (limit is ClientLimit.Proxy && call.request.local.remoteAddress != limit.address) {
+                throw HttpError(403, "This server only answers its reverse proxy.")
+            }
             route(call)
         } catch (e: CancellationException) {
             throw e
@@ -135,7 +161,7 @@ class FileServer(
                 ""
             }
             val user = withContext(Dispatchers.IO) {
-                auth.check(pair.substringBefore(':'), pair.substringAfter(':', ""), call.request.local.remoteAddress)
+                auth.check(pair.substringBefore(':'), pair.substringAfter(':', ""), clientAddress(call, limit))
             }
             if (user != null) return user
         }
@@ -181,6 +207,30 @@ internal suspend fun respondError(call: ApplicationCall, e: HttpError) {
     }
     call.respondText(body.toString(), ContentType.Application.Json, HttpStatusCode.fromValue(e.status))
 }
+
+/**
+ * Whom to blame for a failed login. Behind the proxy that is the last X-Forwarded-For entry: the proxy
+ * added it, while earlier ones come from the client and can be made up. Without a proxy all of it can.
+ */
+internal fun clientAddress(call: ApplicationCall, limit: ClientLimit): String {
+    val direct = call.request.local.remoteAddress
+    if (limit !is ClientLimit.Proxy) return direct
+    val client = lastForwarded(call, "X-Forwarded-For") ?: return direct
+    if (':' !in client || !client.all { it in "0123456789abcdefABCDEF:." }) return client
+    // One IPv6 customer has at least 2^64 addresses, so count the whole network as one client.
+    val bytes = try {
+        InetAddress.getByName(client).address // a literal, so this never asks DNS
+    } catch (_: UnknownHostException) {
+        return client
+    }
+    return if (bytes.size == 16) bytes.take(8).joinToString("") { "%02x".format(Locale.ROOT, it) } else client
+}
+
+internal fun cameByHttps(call: ApplicationCall, limit: ClientLimit): Boolean =
+    limit is ClientLimit.Proxy && lastForwarded(call, "X-Forwarded-Proto").equals("https", ignoreCase = true)
+
+private fun lastForwarded(call: ApplicationCall, header: String): String? =
+    call.request.headers.getAll(header)?.lastOrNull()?.substringAfterLast(',')?.trim()?.ifEmpty { null }
 
 internal fun hasBody(call: ApplicationCall): Boolean =
     call.request.header(HttpHeaders.TransferEncoding) != null ||

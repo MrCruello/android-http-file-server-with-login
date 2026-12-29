@@ -11,9 +11,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
+import fileserver.ClientLimit
 import fileserver.Passwords
 import fileserver.User
 import org.junit.After
@@ -87,7 +89,13 @@ class BackgroundTest {
     @Test
     fun `settings survive a restart`() {
         val users = listOf(alice(), User("böb \"x\"", "h", "/storage/ab cd/é"))
-        store.update { Settings(9001, false, users) }
+        for (limit in listOf(ClientLimit.ThisDevice, ClientLimit.Proxy("192.168.1.5"), ClientLimit.None)) {
+            store.update { Settings(9001, false, users, limit) }
+            SettingsStore.reloadForTest()
+            assertEquals(Settings(9001, false, users, limit), store.settings.value)
+        }
+        // As saved by version 1.0.
+        app.getSharedPreferences("settings", 0).edit().remove("limit").commit()
         SettingsStore.reloadForTest()
         assertEquals(Settings(9001, false, users), store.settings.value)
     }
@@ -109,6 +117,13 @@ class BackgroundTest {
         waitFor("new port") { ServerService.state.value == ServerState.Running(second) }
         assertEquals("hi", get(second))
         assertNull(get(first))
+
+        for (limit in listOf(ClientLimit.Proxy("192.0.2.77"), ClientLimit.ThisDevice)) {
+            store.update { it.copy(limit = limit) }
+            service.startCommand(0, 3)
+            waitFor("$limit") { ServerService.state.value == ServerState.Running(second, limit) }
+            assertEquals(if (limit == ClientLimit.ThisDevice) "hi" else "403", get(second))
+        }
 
         store.update { it.copy(users = listOf(alice(home.path).copy(name = "other"))) }
         service.startCommand(0, 3)
@@ -172,6 +187,26 @@ class ScreenTest {
         rule.onNodeWithText("Start when the device starts").performSemanticsAction(SemanticsActions.OnClick)
         settle()
         assertEquals(false, store.settings.value.startAtBoot)
+
+        rule.onNodeWithText("Only a reverse proxy").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        val address = rule.onNode(hasSetTextAction() and hasText("Proxy address"))
+        address.performTextReplacement("192.168.1")
+        settle()
+        // The port's button comes first.
+        rule.onAllNodesWithText("Apply")[1].assertIsNotEnabled()
+        address.performTextReplacement("192.168.1.5")
+        settle()
+        assertEquals(ClientLimit.None, store.settings.value.limit, "nothing changes before Apply")
+        screenshot("proxy")
+        rule.onAllNodesWithText("Apply")[1].performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(ClientLimit.Proxy("192.168.1.5"), store.settings.value.limit)
+        rule.onNodeWithText("Only this device").performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        rule.onAllNodesWithText("Apply")[1].performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        assertEquals(ClientLimit.ThisDevice, store.settings.value.limit)
     }
 
     private fun screenshot(name: String) {

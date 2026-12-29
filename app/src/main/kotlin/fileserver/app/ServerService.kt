@@ -22,6 +22,7 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import fileserver.ClientLimit
 import fileserver.FileServer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -36,7 +37,7 @@ import java.util.concurrent.Executors
 sealed interface ServerState {
     data object Stopped : ServerState
     data object Starting : ServerState
-    data class Running(val port: Int) : ServerState
+    data class Running(val port: Int, val limit: ClientLimit = ClientLimit.None) : ServerState
     data class Failed(val message: String) : ServerState
 }
 
@@ -112,8 +113,11 @@ class ServerService : Service() {
 
     private fun notification(): Notification {
         val (title, text) = when (val s = state.value) {
-            is ServerState.Running -> "File server is running" to
-                (LocalAddresses.list().firstOrNull()?.let { "http://$it:${s.port}" } ?: "Not connected to a network")
+            is ServerState.Running -> "File server is running" to when (s.limit) {
+                ClientLimit.None -> LocalAddresses.list().firstOrNull()?.let { "http://$it:${s.port}" } ?: "Not connected to a network"
+                ClientLimit.ThisDevice -> "Only for this device: http://${ClientLimit.LOOPBACK}:${s.port}"
+                is ClientLimit.Proxy -> "Only for the reverse proxy at ${s.limit.address}"
+            }
             is ServerState.Failed -> "File server could not start" to s.message
             else -> "File server is starting" to ""
         }
@@ -147,6 +151,7 @@ class ServerService : Service() {
         private val worker = Executors.newSingleThreadExecutor()
         private var server: FileServer? = null // only touched by worker
         private var serverPort = 0
+        private var serverLimit: ClientLimit = ClientLimit.None
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, ServerService::class.java))
@@ -165,19 +170,22 @@ class ServerService : Service() {
         private fun applySettings(context: Context) {
             val settings = SettingsStore.get(context).settings.value
             val running = server
-            if (running != null && serverPort == settings.port) {
+            if (running != null && serverPort == settings.port && serverLimit == settings.limit) {
                 running.setUsers(settings.users)
                 return
             }
             running?.stop()
             server = null
             mutableState.value = ServerState.Starting
-            val new = FileServer(settings.port, settings.users, onFileCreated = { showInGallery(context, it) })
+            val new = FileServer(
+                settings.port, settings.users, limit = settings.limit, onFileCreated = { showInGallery(context, it) },
+            )
             try {
                 new.start()
                 server = new
                 serverPort = settings.port
-                mutableState.value = ServerState.Running(settings.port)
+                serverLimit = settings.limit
+                mutableState.value = ServerState.Running(settings.port, settings.limit)
             } catch (e: IOException) {
                 Log.w("FileServer", "Cannot listen on port ${settings.port}", e)
                 mutableState.value = ServerState.Failed(

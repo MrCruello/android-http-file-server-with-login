@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -45,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -76,6 +79,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import fileserver.ClientLimit
 import fileserver.Passwords
 import fileserver.User
 import kotlinx.coroutines.Dispatchers
@@ -130,6 +134,7 @@ fun MainScreen() {
             PermissionsCard()
             UsersCard(settings.users, onAdd = { adding = true }, onEdit = { editing = it })
             OptionsCard(settings, ::change)
+            LimitCard(settings.limit, onChange = { new -> change { it.copy(limit = new) } })
             Text(
                 "HTTP is not encrypted: others on the same network could read passwords and files. " +
                     "Use it on networks you trust, and do not open the port to the internet.",
@@ -181,17 +186,25 @@ private fun StatusCard(state: ServerState, hasUsers: Boolean) {
     }
     Section(title) {
         when (state) {
-            is ServerState.Running -> if (addresses.isEmpty()) {
+            is ServerState.Running -> if (addresses.isEmpty() && !state.limit.loopbackOnly) {
                 Text("Connect to Wi-Fi or turn on a hotspot to reach the server.")
             } else {
-                Text("Open in a browser on another device:")
+                Text(
+                    when (state.limit) {
+                        ClientLimit.None -> "Open in a browser on another device:"
+                        ClientLimit.ThisDevice -> "Open in a browser on this device:"
+                        is ClientLimit.Proxy -> "Only the reverse proxy at ${state.limit.address} can connect. It should forward to:"
+                    },
+                )
                 SelectionContainer {
                     Column {
-                        addresses.forEach { Text("http://$it:${state.port}", style = MaterialTheme.typography.titleLarge) }
+                        val shown = if (state.limit.loopbackOnly) listOf(ClientLimit.LOOPBACK) else addresses
+                        shown.forEach { Text("http://$it:${state.port}", style = MaterialTheme.typography.titleLarge) }
                     }
                 }
                 Text(
-                    "As a network drive (WebDAV): add /dav to the address.",
+                    if (state.limit is ClientLimit.Proxy) "As a network drive (WebDAV): add /dav to the proxy's address."
+                    else "As a network drive (WebDAV): add /dav to the address.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -318,6 +331,65 @@ private fun OptionsCard(settings: Settings, change: ((Settings) -> Settings) -> 
                 )
             }
             Switch(settings.startAtBoot, onCheckedChange = null)
+        }
+    }
+}
+
+private enum class LimitChoice(val title: String, val detail: String) {
+    NONE("Any device on the network", "Everyone still has to log in."),
+    DEVICE("Only this device", "Other devices cannot connect."),
+    PROXY("Only a reverse proxy", "Others must go through it. It can add HTTPS."),
+}
+
+@Composable
+private fun LimitCard(limit: ClientLimit, onChange: (ClientLimit) -> Unit) {
+    val saved = when (limit) {
+        ClientLimit.None -> LimitChoice.NONE
+        ClientLimit.ThisDevice -> LimitChoice.DEVICE
+        is ClientLimit.Proxy -> LimitChoice.PROXY
+    }
+    var choice by rememberSaveable(saved) { mutableStateOf(saved) }
+    var address by rememberSaveable { mutableStateOf((limit as? ClientLimit.Proxy)?.address ?: ClientLimit.LOOPBACK) }
+    // Null while the address is not complete.
+    val new = when (choice) {
+        LimitChoice.NONE -> ClientLimit.None
+        LimitChoice.DEVICE -> ClientLimit.ThisDevice
+        LimitChoice.PROXY -> address.takeIf(ClientLimit::isAddress)?.let { ClientLimit.Proxy(it) }
+    }
+    Section("Who can connect") {
+        Column(Modifier.selectableGroup()) {
+            LimitChoice.entries.forEach { c ->
+                Row(
+                    Modifier.fillMaxWidth().selectable(c == choice, role = Role.RadioButton) { choice = c }.padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RadioButton(c == choice, onClick = null)
+                    Column {
+                        Text(c.title)
+                        Text(
+                            c.detail,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        if (choice == LimitChoice.PROXY) OutlinedTextField(
+            value = address,
+            onValueChange = { text -> address = text.filter { it in '0'..'9' || it == '.' }.take(15) },
+            label = { Text("Proxy address") },
+            singleLine = true,
+            isError = new == null,
+            supportingText = { Text("Keep ${ClientLimit.LOOPBACK} if the proxy runs on this device. Otherwise its IP address, such as 192.168.1.5.") },
+            // The number keyboard lacks the dot on some devices.
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (new != limit) {
+            Text("The server restarts, so everyone has to log in again.", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = { new?.let(onChange) }, enabled = new != null) { Text("Apply") }
         }
     }
 }

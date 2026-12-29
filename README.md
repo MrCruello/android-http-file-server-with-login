@@ -7,14 +7,14 @@ network drive (WebDAV). Each user logs in with a name and password and sees only
 the background and can start when the device starts. Android 8 or newer.
 
 > **HTTP is not encrypted.** Others on the same network could read passwords and files. Use it on networks you trust,
-> and do not open the port to the internet.
+> and do not open the port to the internet. For HTTPS, put a [reverse proxy](#limit-who-can-connect) in front.
 
 ## Screenshots
 
 ![The web page on a computer, showing folders and files with sizes and dates](docs/screenshots/web-desktop.png)
 
 <p>
-  <img src="docs/screenshots/app.png" width="49%" alt="The Android app: server running with its address, two users, and the port and start at boot options">
+  <img src="docs/screenshots/app.png" width="49%" alt="The Android app: server running with its address, two users, the port and start at boot options, and who can connect">
   <img src="docs/screenshots/web-phone.png" width="49%" alt="The web page on a phone in dark mode, with two folders selected">
 </p>
 
@@ -29,7 +29,7 @@ the background and can start when the device starts. Android 8 or newer.
 3. Tap **Add user**, enter a name and password, and choose the folder that user may see.
 4. Tap **Start**. Open the address shown, for example `http://192.168.1.20:8080`, on another device.
 
-*Options* has the port (1024 to 65535) and the *Start when the device starts* switch.
+*Options* has the port (1024 to 65535) and the *Start when the device starts* switch. *Who can connect* limits which devices reach the server.
 
 ### If the server stops, or does not start with the device
 
@@ -42,6 +42,57 @@ the background and can start when the device starts. Android 8 or newer.
   - Oppo, Realme, OnePlus, Vivo: allow *Auto launch* and *Background activity*
 
   <https://dontkillmyapp.com> has steps for each brand.
+
+## Limit who can connect
+
+The limit covers everything: the login, the web page and WebDAV.
+
+- **Any device on the network:** the default.
+- **Only this device:** the server listens on 127.0.0.1, so other devices cannot connect.
+- **Only a reverse proxy:** others must go through the proxy, which can add HTTPS. If the proxy runs on the same device,
+  keep the proxy address 127.0.0.1 and forward to `http://127.0.0.1:8080`. If it runs on another machine, enter that
+  machine's IPv4 address, and give both machines a fixed address in your router.
+
+The proxy must:
+
+- give the app its own (sub)domain, such as `files.example.com`; a path such as `example.com/files` does not work
+- add the client's address to `X-Forwarded-For`, so that someone guessing passwords is blocked alone and not together
+  with everyone else (with several proxies in a row, the last one must pass on the real client's address as last entry)
+- set `X-Forwarded-Proto`, so that browsers send the login only over HTTPS
+
+Caddy does this by default:
+
+```
+files.example.com {
+    reverse_proxy 192.168.1.20:8080
+}
+```
+
+nginx:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name files.example.com;
+    ssl_certificate     /path/to/fullchain.pem;
+    ssl_certificate_key /path/to/privkey.pem;
+
+    location / {
+        proxy_pass http://192.168.1.20:8080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 0;         # allow large uploads
+        proxy_request_buffering off;    # and pass them on directly
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+        proxy_send_timeout 1h;
+    }
+}
+```
+
+Between a proxy on another machine and the phone, the traffic is still plain HTTP.
 
 ## Use as a network drive (WebDAV)
 

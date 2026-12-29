@@ -7,6 +7,9 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.io.InputStream
+import java.net.ConnectException
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URI
@@ -147,6 +150,82 @@ class ServerTest {
         assertFailsWith<HttpError> { auth.check("alice", "other", "1.2.3.4") }
         time += 2_001
         assertNull(auth.check("alice", "other", "1.2.3.4"))
+    }
+
+    /** An address of this computer other than 127.0.0.1, to connect from "another device". */
+    private val lan: String = NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
+        .flatMap { it.inetAddresses.toList() }.first { it is Inet4Address }.hostAddress
+
+    private fun restart(limit: ClientLimit) {
+        server.stop()
+        server = FileServer(0, listOf(alice, bob), idleTimeoutSeconds = 2, limit = limit)
+        server.start()
+        port = server.boundPort()
+    }
+
+    private fun status(host: String, method: String, path: String, headers: Map<String, String>): Int {
+        val b = HttpRequest.newBuilder(URI("http://$host:$port$path")).method(method, BodyPublishers.noBody())
+        headers.forEach { (k, v) -> b.header(k, v) }
+        return http.send(b.build(), BodyHandlers.discarding()).statusCode()
+    }
+
+    @Test
+    fun `limited to this device, other addresses do not even connect`() {
+        assertEquals(207, status(lan, "PROPFIND", "/dav/", basic()), "not limited yet")
+        for (limit in listOf(ClientLimit.ThisDevice, ClientLimit.Proxy("127.0.0.1"))) {
+            restart(limit)
+            assertEquals(207, send("PROPFIND", "/dav/", headers = basic()).statusCode())
+            assertFailsWith<ConnectException> { status(lan, "GET", "/", emptyMap()) }
+        }
+    }
+
+    @Test
+    fun `only the proxy gets an answer`() {
+        restart(ClientLimit.Proxy(lan))
+        val fake = basic() + mapOf("X-Forwarded-For" to lan, "X-File-Server" to "1")
+        for ((method, path) in listOf("GET" to "/", "GET" to "/api/list?path=/", "POST" to "/api/login",
+            "PROPFIND" to "/dav/", "PROPFIND" to "/", "OPTIONS" to "/")) {
+            assertEquals(403, status("127.0.0.1", method, path, fake), "$method $path")
+        }
+        assertEquals(207, status(lan, "PROPFIND", "/dav/", basic()))
+        assertEquals(200, status(lan, "GET", "/", emptyMap()))
+    }
+
+    @Test
+    fun `behind the proxy only the guessing client is blocked`() {
+        restart(ClientLimit.Proxy("127.0.0.1"))
+        fun attempt(from: String, password: String = "wrong") =
+            send("PROPFIND", "/dav/", headers = basic("alice", password) + ("X-Forwarded-For" to from)).statusCode()
+        repeat(5) { assertEquals(401, attempt("10.9.9.$it, 203.0.113.7")) }
+        assertEquals(429, attempt("10.9.9.99, 203.0.113.7"), "made-up first entries do not help")
+        assertEquals(207, attempt("203.0.113.8", "sécret:1"))
+        repeat(5) { assertEquals(401, attempt("2001:db8:1:2::$it")) }
+        assertEquals(429, attempt("2001:db8:1:2:ffff::1"), "same IPv6 network")
+        assertEquals(401, attempt("2001:db8:1:3::1"))
+        assertEquals(401, attempt("::::"), "nonsense is only a name")
+    }
+
+    @Test
+    fun `without a proxy its headers mean nothing`() {
+        val https = mapOf("X-File-Server" to "1", "X-Forwarded-Proto" to "https")
+        val login = """{"user":"alice","password":"sécret:1"}""".toByteArray()
+        assertFalse("Secure" in send("POST", "/api/login", login, https).header("Set-Cookie")!!)
+        repeat(5) {
+            assertEquals(401, send("PROPFIND", "/dav/", headers = basic("alice", "no") + ("X-Forwarded-For" to "10.0.0.$it")).statusCode())
+        }
+        assertEquals(429, send("PROPFIND", "/dav/", headers = basic("alice", "no") + ("X-Forwarded-For" to "10.0.0.9")).statusCode())
+
+        restart(ClientLimit.Proxy("127.0.0.1"))
+        assertContains(send("POST", "/api/login", login, https).header("Set-Cookie")!!, "Secure")
+        assertFalse("Secure" in login("alice", "sécret:1").header("Set-Cookie")!!)
+    }
+
+    @Test
+    fun `proxy addresses are checked`() {
+        for (good in listOf("127.0.0.1", "192.168.1.255", "10.0.0.1")) assertTrue(ClientLimit.isAddress(good), good)
+        for (bad in listOf("", "0.0.0.0", "1.2.3", "1.2.3.4.5", "256.1.1.1", "01.2.3.4", "1.2.3.4 ", "nas.local", "::1")) {
+            assertFalse(ClientLimit.isAddress(bad), bad)
+        }
     }
 
     @Test

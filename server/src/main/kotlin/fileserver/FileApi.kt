@@ -33,7 +33,7 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /** The JSON API used by the web page. */
-class FileApi(private val auth: Auth, private val onFileCreated: (File) -> Unit) {
+class FileApi(private val auth: Auth, private val limit: ClientLimit, private val onFileCreated: (File) -> Unit) {
 
     suspend fun handle(call: ApplicationCall, method: String, action: String) {
         call.response.header(HttpHeaders.CacheControl, "no-store")
@@ -77,11 +77,14 @@ class FileApi(private val auth: Auth, private val onFileCreated: (File) -> Unit)
     private suspend fun login(call: ApplicationCall) {
         val body = body(call)
         val user = withContext(Dispatchers.IO) {
-            auth.check(body.string("user"), body.string("password"), call.request.local.remoteAddress)
+            auth.check(body.string("user"), body.string("password"), clientAddress(call, limit))
         } ?: throw HttpError(401, "Wrong username or password.")
         val token = auth.openSession(user)
         call.response.cookies.append(
-            Cookie(COOKIE, token, path = "/api", httpOnly = true, maxAge = 7 * 24 * 3600, extensions = mapOf("SameSite" to "Strict")),
+            Cookie(
+                COOKIE, token, path = "/api", httpOnly = true, secure = cameByHttps(call, limit), maxAge = 7 * 24 * 3600,
+                extensions = mapOf("SameSite" to "Strict"),
+            ),
         )
         json(call, buildJsonObject { put("user", user.name) })
     }
